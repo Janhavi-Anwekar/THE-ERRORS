@@ -8,6 +8,25 @@ CivicResolve lets citizens report a civic problem in English, Hindi or Marathi, 
 
 [Local setup](#local-setup) · [First administrator](#first-administrator) · [Evaluator walkthrough](#evaluator-walkthrough) · [Optional integrations](#optional-integrations) · [Troubleshooting](#troubleshooting)
 
+## What the submission includes
+
+| Folder | Contents |
+| --- | --- |
+| `01_Source_Code/Frontend` | React, TypeScript, Vite, translations and dashboard tests |
+| `01_Source_Code/Backend` | FastAPI, access control, assignment, AI clients, workers and Python tests |
+| `01_Source_Code/Database` | Alembic migration history and master data for a fresh PostgreSQL database |
+| `01_Source_Code/Other_Files` | Nginx configuration and synthetic grievance history |
+| `02_Documentation` | This guide and the project overview |
+| `03_Demo` and `05_Presentation` | Locations for team-supplied screenshots and slides |
+| `04_Test_Cases` | [Test plan](../04_Test_Cases/Test_Cases.pdf) and [sample reports](../04_Test_Cases/Sample_Test_Data/complaints.csv) |
+| `06_Setup_Instructions` | Installation, environment configuration and Python dependency list |
+
+### Choose a demonstration
+
+**Core application on one laptop.** Start with a clean PostgreSQL database and the steps below. Use the first sample report, file it manually, verify the guest OTP and track the returned ID. Create staff accounts for the officer and administrator demonstrations. The team’s local launcher, staff accounts, database, secrets and Python environments are not required.
+
+**Full AI demonstration.** The submission contains the CivicResolve clients. GrievanceAI runs separately. Arrange access to an authorized running server or obtain its source, installation guide, model environments, department and category masters, and index setup from the AI operator. The reference deployment uses Ollama with Qwen, language-specific speech recognition, ChromaDB and `qwen3-embedding:0.6b`. Configure matching service credentials on the two systems. A local CSV import alone does not create semantic search vectors. See [optional integrations](#optional-integrations).
+
 ## How the system fits together
 
 | Component | Responsibility | Local address |
@@ -142,6 +161,13 @@ Set-Location Backend
 4. Verify the OTP and save the complaint ID. Open [Track complaint](http://localhost:5173/track) with that ID and mobile number. Registered citizens can also use [My Profile](http://localhost:5173/profile).
 5. In Admin, check routing and assign the case to the Water Supply duty officer if needed. Open [Officer Dashboard](http://localhost:5173/officer) as that officer. Accept the case if unclaimed, update progress and check tracking again.
 
+### How assignments and updates work
+
+- **Routing.** The backend checks the category and department against PostgreSQL. Among eligible duty officers it selects the least loaded, using round robin for ties. Manual reassignment requires a reason and appears in administrator activity history.
+- **Multiple departments.** A validated plan creates tasks with owners and prerequisites. The primary department can work second. For example, Electricity may need to secure exposed cables before Water Supply repairs a pipe and Public Works restores the road. Check the task board and activity log. A single assigned department alone does not confirm that supporting tasks exist. An incomplete plan can require administrator attention.
+- **Duplicates.** Each citizen keeps a separate complaint ID. A hotspot suggestion is only a possible match. Use the [incident matching guide](../01_Source_Code/Backend/INCIDENTS.md) to review links. For eligible confirmed duplicates, select the other reports and confirm group resolution. Intermediate status changes remain complaint-specific.
+- **Resolution.** Officers record work and upload evidence. Administrators review evidence and independently verify or reject resolutions. Privacy approval is separate. Historical suggestions never close a complaint automatically.
+
 ### Demonstrate the extensions
 
 | Feature | What to show | Expected result |
@@ -157,7 +183,7 @@ The simulated clocks use isolated examples. They do not advance real complaints.
 
 ## Optional integrations
 
-**Map selection.** In the text form or voice review, choose **Select on map**, tap a point or use GPS, then select **Find address**. Check the suggestion before applying it. The map loads OpenStreetMap tiles. The explicit lookup sends rounded coordinates and language to Nominatim. Only the confirmed address is stored with the complaint. Manual entry works without map access.
+**Map selection.** In the text form or voice review, choose **Select on map**, tap a point or use GPS, then select **Find address**. Check the suggestion before applying it. The map loads OpenStreetMap tiles. The explicit lookup sends rounded coordinates and language to Nominatim. Check the address before submission. Location coordinates can also support incident matching. Manual entry works without map access.
 
 **GrievanceAI.** The AI server, model environments and vector stores are provisioned separately. For the full demo, connect both machines on the approved private network and obtain settings from the AI operator. Set the following values in `Backend/.env` and restart FastAPI. Never put service credentials in a Vite variable.
 
@@ -165,6 +191,7 @@ The simulated clocks use isolated examples. They do not advance real complaints.
 | --- | --- |
 | `CIVIC_API_AI_BASE_URL` | Reachable GrievanceAI origin including scheme and port, without a trailing API path |
 | `CIVIC_API_AI_API_KEY` | Voice and text extraction if required by the server |
+| `CIVIC_API_INCIDENT_EMBEDDING_URL`, `CIVIC_API_INCIDENT_EMBEDDING_KEY` | Optional dedicated service for duplicate matching |
 | `GRIEVANCE_AI_HOTSPOT_ANALYSIS_KEY` | Optional hotspot explanations |
 | `GRIEVANCE_AI_HISTORICAL_SYNC_KEY`, `GRIEVANCE_AI_HISTORICAL_RETRIEVAL_KEY` | Separate synthetic-history reconciliation and retrieval |
 | `GRIEVANCE_AI_HISTORICAL_DEV_MODE` | Set to `1` only for an agreed development index with matching operator configuration |
@@ -191,7 +218,7 @@ For a local import, sign in as admin, open the browser developer console on the 
 })()
 ```
 
-**Local matches** use PostgreSQL. **AI matches (evaluation)** require the matching remote collection, manifest and reconciliation receipts. The backend checks assignment, department, category and document version, then displays up to four authorized matches scoring at least 75%. Fewer or zero is valid. Similarity is not proof of a successful repair. A fresh database alone cannot reproduce the remote index.
+**Local matches** use PostgreSQL. **AI matches (evaluation)** require the matching remote collection, manifest and reconciliation receipts. The backend checks assignment, department, category and document version, then displays up to four authorized matches scoring above the configured similarity threshold (75% in the reference setup). Fewer or zero is valid. Similarity is not proof of a successful repair. A fresh database alone cannot reproduce the remote index.
 
 For a prepared development deployment, an authorized operator can check an existing ledger export from the backend directory with `.\.venv\Scripts\python.exe -m scripts.historical_worker dev-check <export-path>`. Replace the placeholder with the operator-provided file path. Do not activate releases or re-index data for a walkthrough. Genuine resolutions have a separate [worker](../01_Source_Code/Backend/scripts/rag_worker.py) and require independent verification and privacy approval before indexing.
 
@@ -200,13 +227,15 @@ For a prepared development deployment, an authorized operator can check an exist
 | Symptom | First check |
 | --- | --- |
 | UI loads but API requests fail | Check the API health URL and the selected Vite base URL. Restart Vite after changing it. |
-| Database unavailable | Confirm PostgreSQL is running, check the database name and password, and run Alembic from `backend`. |
+| Database unavailable | Confirm PostgreSQL is running, check the database name and password, and run Alembic from `Backend`. |
 | Guest sees 401 on `/api/auth/me` | The session check can return 401 before sign-in. For repeated failures after login, check hostname consistency, cookies and local HTTP settings. |
 | No OTP arrives | With development OTP enabled, check the local log on the backend machine. Staff login codes come from the authenticator app. |
 | Officer inbox is empty | Check department, assignment and responsibility level. Supervisors and senior officers see cases escalated to their level. |
 | No voice, GPS or map | Check browser permissions, localhost/HTTPS and network access. Voice also needs the AI server. Text and manual address entry remain available. |
 
 ### Quick validation
+
+Use a fresh terminal. These checks cover compilation, dashboard rendering and reminder rules. Verify AI extraction, staff access and remote recommendations separately with the relevant services configured.
 
 From the `01_Source_Code` folder, build the frontend and run the reminder policy tests. The build writes to `dist/`. Use a disposable PostgreSQL database for broader integration tests because some tests create and clean up fixtures.
 
@@ -218,3 +247,88 @@ Set-Location ..
 Set-Location Backend
 .\.venv\Scripts\python.exe -m unittest tests.test_followups
 ```
+
+## AI Server Setup — GrievanceAI
+
+CivicResolve uses a dedicated AI server for speech recognition, grievance
+classification, semantic retrieval and intelligent recommendations.
+
+### AI Repository
+
+The AI server source code and setup instructions are available at:
+
+[GrievanceAI Repository](https://github.com/Pratik1566/Civic-grievance-portal.git)
+
+Clone the repository using:
+
+git clone https://github.com/Pratik1566/Civic-grievance-portal.git
+
+### Required AI Components
+
+| Component | Technology / Model |
+|---|---|
+| English Speech Recognition | Parakeet TDT 0.6B V2 ONNX |
+| Hindi Speech Recognition | Kalam-base |
+| Marathi Speech Recognition | Shruti-ONNX Marathi 4-bit |
+| Large Language Model | Qwen3.5:4B |
+| Embedding Model | qwen3-embedding:0.6b |
+| Model Runtime | Ollama |
+| Vector Database | ChromaDB |
+| AI Server | Python 3.12 |
+| Private Network | Tailscale |
+
+### Required AI Resources
+
+- GrievanceAI server source code
+- Category Master dataset
+- Department Directory dataset
+- Historical grievance dataset
+- Language-specific ASR models and environments
+- ChromaDB indexing and retrieval configuration
+- AI server environment configuration
+
+### AI-Powered Features
+
+- Multilingual voice transcription
+- Automatic complaint information extraction
+- Category and subcategory classification
+- Department identification
+- Multi-department coordination and execution planning
+- Historical case-based recommendations using RAG
+- Duplicate complaint detection
+- Recurring incident and hotspot analysis
+- Malicious input detection
+
+### Connecting the Backend to the AI Server
+
+Configure the following environment variables in:
+
+01_Source_Code/Backend/.env
+
+CIVIC_API_AI_BASE_URL=http://<AI_SERVER_IP>:8000
+CIVIC_API_AI_API_KEY=<YOUR_API_KEY>
+GRIEVANCE_AI_RAG_SYNC_KEY=<YOUR_SYNC_KEY>
+GRIEVANCE_AI_RAG_RETRIEVAL_KEY=<YOUR_RETRIEVAL_KEY>
+GRIEVANCE_AI_HISTORICAL_SYNC_KEY=<YOUR_HISTORICAL_SYNC_KEY>
+GRIEVANCE_AI_HISTORICAL_RETRIEVAL_KEY=<YOUR_HISTORICAL_RETRIEVAL_KEY>
+GRIEVANCE_AI_HOTSPOT_ANALYSIS_KEY=<YOUR_HOTSPOT_KEY>
+CIVIC_API_INCIDENT_EMBEDDING_URL=<EMBEDDING_ENDPOINT>
+CIVIC_API_INCIDENT_EMBEDDING_KEY=<YOUR_EMBEDDING_KEY>
+
+### Verification
+
+Verify AI server connectivity using:
+
+GET http://<AI_SERVER_IP>:8000/api/health
+
+### Important Notes
+
+- The AI server must be running for complete AI functionality.
+- Follow the AI repository's installation and configuration instructions.
+- AI models and vector databases must be provisioned separately.
+- Generate dedicated credentials for each deployment.
+- Never commit API keys or environment files to GitHub.
+- Manual complaint registration and tracking remain available
+  when the AI server is offline.
+- AI recommendations are advisory and cannot automatically
+  resolve or close complaints.
